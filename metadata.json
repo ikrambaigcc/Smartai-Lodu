@@ -1,0 +1,6 @@
+{
+  "name": "SmartAI Ludo",
+  "description": "Offline-first SmartAI Ludo board game with Easy/Medium/Hard AI bots, oversized tokens, rotatable board, local profiles, and no login required.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

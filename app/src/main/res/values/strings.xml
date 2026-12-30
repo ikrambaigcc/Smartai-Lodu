@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">SmartAI Ludo</string>
+    <string name="tagline">Smart tabletop play. Zero login.</string>
+    <string name="quick_play">Quick Play</string>
+    <string name="setup_match">Customize Match</string>
+    <string name="mode_offline">Offline / Pass &amp; Play</string>
+    <string name="mode_online">Guest Online Room</string>
+    <string name="profile_title">Profile &amp; Avatars</string>
+    <string name="settings_title">Settings</string>
+    <string name="export_notes_title">Android / Gradle Export Notes</string>
+    <string name="rules_title">International Ludo Rules</string>
+    <string name="winner_title">Match Complete!</string>
+    <string name="play_again">Play Again (Rematch)</string>
+    <string name="change_mode">Change Mode</string>
+    <string name="upload_avatar">Upload Avatar</string>
+    <string name="remove_avatar">Remove Avatar</string>
+    <string name="roll_dice">Roll</string>
+    <string name="undo_move">Undo</string>
+    <string name="rotate_board">Rotate</string>
+</resources>

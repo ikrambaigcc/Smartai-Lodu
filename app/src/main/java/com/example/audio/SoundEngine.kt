@@ -8,17 +8,19 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Pure PCM synthesized sound effects + haptics wrapper.
- * Zero external MP3 dependencies so audio works offline and never breaks.
+ * Pure PCM synthesized sound effects + volume scaling + haptics +
+ * optional zero-permission Android TextToSpeech dice callout (1–6 / Double Dice).
  */
 class SoundEngine(context: Context) {
     private val appContext = context.applicationContext
@@ -27,29 +29,78 @@ class SoundEngine(context: Context) {
 
     var soundEnabled: Boolean = true
     var hapticsEnabled: Boolean = true
+    var voiceCalloutEnabled: Boolean = false
+    var volume: Float = 0.85f
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady: Boolean = false
+
+    fun speakDiceRoll(diceValues: List<Int>, isUrdu: Boolean = false) {
+        if (!voiceCalloutEnabled || diceValues.isEmpty()) return
+        runCatching {
+            if (tts == null) {
+                tts = TextToSpeech(appContext) { status ->
+                    ttsReady = status == TextToSpeech.SUCCESS
+                    if (ttsReady) {
+                        tts?.language = if (isUrdu) Locale("ur", "PK") else Locale.US
+                        speakInternal(diceValues)
+                    }
+                }
+            } else if (ttsReady) {
+                tts?.language = if (isUrdu) Locale("ur", "PK") else Locale.US
+                speakInternal(diceValues)
+            }
+        }
+    }
+
+    private fun speakInternal(diceValues: List<Int>) {
+        val text = if (diceValues.size == 2) {
+            val d1 = diceValues[0]
+            val d2 = diceValues[1]
+            if (d1 == d2) "Double $d1" else "$d1 and $d2"
+        } else {
+            diceValues.first().toString()
+        }
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ludo_dice_callout")
+    }
+
+    fun release() {
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
+            ttsReady = false
+        }
+    }
 
     fun playClick() {
         hapticLight()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(listOf(ToneStep(620.0, 45, 0.22f, decay = true)))
     }
 
     fun playDiceRoll() {
         hapticMedium()
-        if (!soundEnabled) return
-        val steps = listOf(
-            ToneStep(280.0, 38, 0.16f, decay = true),
-            ToneStep(350.0, 36, 0.18f, decay = true),
-            ToneStep(420.0, 36, 0.20f, decay = true),
-            ToneStep(500.0, 44, 0.22f, decay = true),
-            ToneStep(640.0, 65, 0.26f, decay = true)
+        if (!soundEnabled || volume <= 0.01f) return
+        playToneSequence(
+            listOf(
+                ToneStep(280.0, 38, 0.16f, decay = true),
+                ToneStep(350.0, 36, 0.18f, decay = true),
+                ToneStep(420.0, 36, 0.20f, decay = true),
+                ToneStep(500.0, 44, 0.22f, decay = true),
+                ToneStep(640.0, 65, 0.26f, decay = true)
+            )
         )
-        playToneSequence(steps)
+    }
+
+    fun playDiceLandPop() {
+        if (!soundEnabled || volume <= 0.01f) return
+        playToneSequence(listOf(ToneStep(840.0, 55, 0.20f, decay = true)))
     }
 
     fun playTokenMove() {
         hapticLight()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(
             listOf(
                 ToneStep(520.0, 50, 0.22f, decay = true),
@@ -60,7 +111,7 @@ class SoundEngine(context: Context) {
 
     fun playSafeChime() {
         hapticLight()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(
             listOf(
                 ToneStep(659.25, 80, 0.22f, decay = true),
@@ -71,7 +122,7 @@ class SoundEngine(context: Context) {
 
     fun playCapture() {
         hapticStrong()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(
             listOf(
                 ToneStep(440.0, 55, 0.28f, decay = true),
@@ -83,7 +134,7 @@ class SoundEngine(context: Context) {
 
     fun playHomeEntry() {
         hapticMedium()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(
             listOf(
                 ToneStep(523.25, 85, 0.24f, decay = true),
@@ -96,7 +147,7 @@ class SoundEngine(context: Context) {
 
     fun playPenaltyBuzz() {
         hapticStrong()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(
             listOf(
                 ToneStep(210.0, 130, 0.25f, decay = true),
@@ -107,7 +158,7 @@ class SoundEngine(context: Context) {
 
     fun playWinFanfare() {
         hapticStrong()
-        if (!soundEnabled) return
+        if (!soundEnabled || volume <= 0.01f) return
         playToneSequence(
             listOf(
                 ToneStep(523.25, 110, 0.26f, decay = true),
@@ -128,6 +179,7 @@ class SoundEngine(context: Context) {
     )
 
     private fun playToneSequence(steps: List<ToneStep>) {
+        val volScale = volume.coerceIn(0f, 1f)
         scope.launch {
             runCatching {
                 val totalSamples = steps.sumOf { (sampleRate * it.durationMs) / 1000 }
@@ -145,7 +197,7 @@ class SoundEngine(context: Context) {
                         } else 1.0
                         val wave = sin(2.0 * PI * step.freqHz * t) +
                             0.25 * sin(4.0 * PI * step.freqHz * t)
-                        val sample = (wave * envelope * step.amplitude * Short.MAX_VALUE)
+                        val sample = (wave * envelope * step.amplitude * volScale * Short.MAX_VALUE)
                             .toInt()
                             .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                         if (cursor < pcm.size) {

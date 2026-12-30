@@ -9,13 +9,18 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AiPersonality
 import com.example.model.AiSpeed
 import com.example.model.AppSettings
+import com.example.model.BoardSizePreset
 import com.example.model.DailyStreakInfo
+import com.example.model.DrillProgress
 import com.example.model.GreetingLanguage
 import com.example.model.ReleaseManifestInfo
 import com.example.model.ThemeMode
+import com.example.model.TokenSizePreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -28,10 +33,22 @@ class SettingsStore(private val context: Context) {
     private object Keys {
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val VOICE_CALLOUT = booleanPreferencesKey("voice_callout")
+        val AUDIO_VOLUME = floatPreferencesKey("audio_volume")
         val AI_SPEED = stringPreferencesKey("ai_speed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val BOARD_SIZE_PRESET = stringPreferencesKey("board_size_preset")
+        val BOARD_SCALE = floatPreferencesKey("board_scale")
+        val TOKEN_SIZE_PRESET = stringPreferencesKey("token_size_preset")
+        val TOKEN_SCALE = floatPreferencesKey("token_scale")
+        val DOUBLE_DICE = booleanPreferencesKey("double_dice")
+        val AI_MOVE_COACH = booleanPreferencesKey("ai_move_coach")
+        val RISK_RADAR = booleanPreferencesKey("risk_radar")
+        val EXTERNAL_AI_ADAPTER = booleanPreferencesKey("external_ai_adapter")
+        val AI_PERSONALITY = stringPreferencesKey("ai_personality")
         val AUTO_ROTATE_BOARD = booleanPreferencesKey("auto_rotate_board")
         val AUTO_ROTATE_TO_CURRENT = booleanPreferencesKey("auto_rotate")
+        val KEEP_AI_FIXED_ROTATION = booleanPreferencesKey("keep_ai_fixed_rotation")
         val SHOW_MOVE_HINTS = booleanPreferencesKey("show_move_hints")
         val CONFIRM_BEFORE_MOVE = booleanPreferencesKey("confirm_before_move")
         val TURN_TIMER = booleanPreferencesKey("turn_timer")
@@ -55,15 +72,34 @@ class SettingsStore(private val context: Context) {
         val VERSION_NAME = stringPreferencesKey("release_version_name")
         val VERSION_CODE = intPreferencesKey("release_version_code")
         val CHANGELOG = stringPreferencesKey("release_changelog")
+
+        // AI Tactical Drill mastery progress
+        val SOLVED_DRILLS = stringSetPreferencesKey("solved_drills")
+        val DRILL_ATTEMPTS = intPreferencesKey("drill_attempts")
+        val DRILL_CORRECT = intPreferencesKey("drill_correct")
     }
 
     private fun readSettings(prefs: Preferences): AppSettings = AppSettings(
         soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
         hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+        voiceCalloutEnabled = prefs[Keys.VOICE_CALLOUT] ?: false,
+        audioVolume = (prefs[Keys.AUDIO_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
         aiSpeed = prefs[Keys.AI_SPEED]?.let { n -> AiSpeed.entries.firstOrNull { it.name == n } } ?: AiSpeed.NORMAL,
         themeMode = prefs[Keys.THEME_MODE]?.let { n -> ThemeMode.entries.firstOrNull { it.name == n } } ?: ThemeMode.CLASSIC_LIGHT,
+        boardSizePreset = prefs[Keys.BOARD_SIZE_PRESET]?.let { n -> BoardSizePreset.entries.firstOrNull { it.name == n } } ?: BoardSizePreset.AUTO_FIT,
+        boardScale = (prefs[Keys.BOARD_SCALE] ?: 1.0f).coerceIn(0.80f, 1.05f),
+        tokenSizePreset = prefs[Keys.TOKEN_SIZE_PRESET]?.let { n -> TokenSizePreset.entries.firstOrNull { it.name == n } } ?: TokenSizePreset.EXTRA_LARGE,
+        tokenScale = (prefs[Keys.TOKEN_SCALE] ?: 1.20f).coerceIn(0.95f, 1.40f),
+        doubleDiceEnabled = prefs[Keys.DOUBLE_DICE] ?: false,
+        aiMoveCoachEnabled = prefs[Keys.AI_MOVE_COACH] ?: true,
+        riskRadarEnabled = prefs[Keys.RISK_RADAR] ?: true,
+        externalAiAdapterEnabled = prefs[Keys.EXTERNAL_AI_ADAPTER] ?: false,
+        aiPersonality = prefs[Keys.AI_PERSONALITY]?.let { n ->
+            AiPersonality.entries.firstOrNull { it.name == n }
+        } ?: AiPersonality.BALANCED,
         autoRotateBoard = prefs[Keys.AUTO_ROTATE_BOARD] ?: true,
         autoRotateToCurrent = prefs[Keys.AUTO_ROTATE_TO_CURRENT] ?: false,
+        keepAiFixedRotation = prefs[Keys.KEEP_AI_FIXED_ROTATION] ?: true,
         showMoveHints = prefs[Keys.SHOW_MOVE_HINTS] ?: true,
         confirmBeforeMove = prefs[Keys.CONFIRM_BEFORE_MOVE] ?: false,
         turnTimerEnabled = prefs[Keys.TURN_TIMER] ?: false,
@@ -100,15 +136,35 @@ class SettingsStore(private val context: Context) {
         )
     }
 
+    val drillProgressFlow: Flow<DrillProgress> = context.ludoDataStore.data.map { prefs ->
+        DrillProgress(
+            solvedDrillIds = prefs[Keys.SOLVED_DRILLS] ?: emptySet(),
+            totalAttempts = prefs[Keys.DRILL_ATTEMPTS] ?: 0,
+            correctAttempts = prefs[Keys.DRILL_CORRECT] ?: 0
+        )
+    }
+
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         context.ludoDataStore.edit { prefs ->
             val updated = transform(readSettings(prefs))
             prefs[Keys.SOUND_ENABLED] = updated.soundEnabled
             prefs[Keys.HAPTICS_ENABLED] = updated.hapticsEnabled
+            prefs[Keys.VOICE_CALLOUT] = updated.voiceCalloutEnabled
+            prefs[Keys.AUDIO_VOLUME] = updated.audioVolume.coerceIn(0f, 1f)
             prefs[Keys.AI_SPEED] = updated.aiSpeed.name
             prefs[Keys.THEME_MODE] = updated.themeMode.name
+            prefs[Keys.BOARD_SIZE_PRESET] = updated.boardSizePreset.name
+            prefs[Keys.BOARD_SCALE] = updated.boardScale.coerceIn(0.80f, 1.05f)
+            prefs[Keys.TOKEN_SIZE_PRESET] = updated.tokenSizePreset.name
+            prefs[Keys.TOKEN_SCALE] = updated.tokenScale.coerceIn(0.95f, 1.40f)
+            prefs[Keys.DOUBLE_DICE] = updated.doubleDiceEnabled
+            prefs[Keys.AI_MOVE_COACH] = updated.aiMoveCoachEnabled
+            prefs[Keys.RISK_RADAR] = updated.riskRadarEnabled
+            prefs[Keys.EXTERNAL_AI_ADAPTER] = updated.externalAiAdapterEnabled
+            prefs[Keys.AI_PERSONALITY] = updated.aiPersonality.name
             prefs[Keys.AUTO_ROTATE_BOARD] = updated.autoRotateBoard
             prefs[Keys.AUTO_ROTATE_TO_CURRENT] = updated.autoRotateToCurrent
+            prefs[Keys.KEEP_AI_FIXED_ROTATION] = updated.keepAiFixedRotation
             prefs[Keys.SHOW_MOVE_HINTS] = updated.showMoveHints
             prefs[Keys.CONFIRM_BEFORE_MOVE] = updated.confirmBeforeMove
             prefs[Keys.TURN_TIMER] = updated.turnTimerEnabled
@@ -145,6 +201,17 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.VERSION_NAME] = info.versionName
             prefs[Keys.VERSION_CODE] = info.versionCode
             prefs[Keys.CHANGELOG] = info.changelog
+        }
+    }
+
+    suspend fun recordDrillAttempt(drillId: String, correct: Boolean) {
+        context.ludoDataStore.edit { prefs ->
+            prefs[Keys.DRILL_ATTEMPTS] = (prefs[Keys.DRILL_ATTEMPTS] ?: 0) + 1
+            if (correct) {
+                prefs[Keys.DRILL_CORRECT] = (prefs[Keys.DRILL_CORRECT] ?: 0) + 1
+                val existing = prefs[Keys.SOLVED_DRILLS] ?: emptySet()
+                prefs[Keys.SOLVED_DRILLS] = existing + drillId
+            }
         }
     }
 

@@ -47,6 +47,8 @@ fun DieWidget(
     rolling: Boolean,
     onRoll: () -> Unit,
     size: Dp = 68.dp,
+    isSpent: Boolean = false,
+    testTag: String = "dice_roll_button",
     modifier: Modifier = Modifier
 ) {
     val shakeTransition = rememberInfiniteTransition(label = "die_shake")
@@ -82,6 +84,7 @@ fun DieWidget(
         targetValue = when {
             rolling -> 1.14f
             enabled -> 1.02f + idlePulse * 0.05f
+            isSpent -> 0.86f
             else -> 0.94f
         },
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
@@ -102,6 +105,7 @@ fun DieWidget(
                 rotationZ = rotation + tilt
                 scaleX = scale
                 scaleY = scale
+                alpha = if (isSpent) 0.42f else 1f
             }
             .shadow(
                 elevation = if (enabled) 12.dp else 3.dp,
@@ -125,12 +129,12 @@ fun DieWidget(
                 role = Role.Button,
                 onClick = onRoll
             )
-            .testTag("dice_roll_button")
+            .testTag(testTag)
             .semantics {
-                contentDescription = if (enabled) {
-                    "Roll dice. Current face $face"
-                } else {
-                    "Dice showing $face"
+                contentDescription = when {
+                    isSpent -> "Used die showing $face"
+                    enabled -> "Roll dice. Current face $face"
+                    else -> "Dice showing $face"
                 }
             }
             .padding(6.dp),

@@ -30,12 +30,16 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.example.model.AiCoachAdvice
 import com.example.model.AppSettings
 import com.example.model.BannerMessage
 import com.example.model.GameState
@@ -73,6 +78,7 @@ import com.example.model.MoveOption
 import com.example.model.PlayerColor
 import com.example.model.ThemeMode
 import com.example.model.TurnPhase
+import com.example.ui.components.AiXRaySheet
 import com.example.ui.components.DieWidget
 import com.example.ui.components.LudoBoardCanvas
 import com.example.ui.components.PlayerHudCard
@@ -81,29 +87,36 @@ import com.example.ui.components.PlayerHudCard
 fun GameScreen(
     gameState: GameState,
     diceDisplayFace: Int,
+    diceDisplayFace2: Int = 6,
     rotationDegrees: Float,
     settings: AppSettings,
     bannerMessage: BannerMessage?,
+    aiCoachAdvice: AiCoachAdvice? = null,
     pendingConfirmMove: MoveOption?,
+    pendingDiceChoices: List<MoveOption> = emptyList(),
     shouldNavigateToWinner: Boolean,
     onMatchFinishedConsumed: () -> Unit,
     onNavigateToWinner: () -> Unit,
     onPersistLifecycle: () -> Unit,
     onOpenRulesGuide: () -> Unit,
+    onOpenAiLab: () -> Unit = {},
     onRollDice: () -> Unit,
     onTokenTap: (seatIndex: Int, tokenId: Int) -> Unit,
+    onSelectMoveOption: (MoveOption) -> Unit = {},
     onConfirmMove: () -> Unit,
     onCancelConfirmMove: () -> Unit,
     onUndo: () -> Unit,
     onRotate90: () -> Unit,
     onSetRotation: (Float) -> Unit,
     onToggleAutoRotate: () -> Unit,
+    onToggleKeepAiFixed: () -> Unit = {},
     onToggleSound: () -> Unit,
     onRestartMatch: () -> Unit,
     onForfeitExit: () -> Unit
 ) {
     var showExitDialog by remember { mutableStateOf(false) }
     var showRotationRow by remember { mutableStateOf(false) }
+    var showXRaySheet by remember { mutableStateOf(false) }
 
     BackHandler { showExitDialog = true }
 
@@ -178,15 +191,19 @@ fun GameScreen(
                                 gameState = gameState,
                                 rotationDegrees = rotationDegrees,
                                 darkTheme = isDark,
+                                boardScale = settings.boardScale.coerceAtMost(0.96f),
+                                tokenScale = settings.tokenScale,
                                 showMoveHints = settings.showMoveHints,
+                                coachAdvice = aiCoachAdvice,
+                                showCoachHighlight = settings.aiMoveCoachEnabled,
+                                showRiskRadar = settings.riskRadarEnabled,
                                 pendingConfirmTokenKey = pendingKey,
-                                onTokenTap = onTokenTap,
-                                modifier = Modifier.fillMaxWidth(0.95f)
+                                onTokenTap = onTokenTap
                             )
                         }
                         Column(
                             modifier = Modifier.weight(0.9f),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             GameTopActionBar(
                                 gameState = gameState,
@@ -197,6 +214,7 @@ fun GameScreen(
                                 onBack = { showExitDialog = true },
                                 onToggleSound = onToggleSound,
                                 onOpenRules = onOpenRulesGuide,
+                                onOpenXRay = { showXRaySheet = true },
                                 onRestart = onRestartMatch,
                                 onToggleRotationControls = { showRotationRow = !showRotationRow }
                             )
@@ -213,19 +231,38 @@ fun GameScreen(
                                 visible = showRotationRow,
                                 currentDeg = rotationDegrees,
                                 autoRotate = settings.autoRotateToCurrent,
+                                keepAiFixed = settings.keepAiFixedRotation,
                                 onRotate90 = onRotate90,
                                 onSetRotation = onSetRotation,
-                                onToggleAutoRotate = onToggleAutoRotate
+                                onToggleAutoRotate = onToggleAutoRotate,
+                                onToggleKeepAiFixed = onToggleKeepAiFixed
+                            )
+                            RiskRadarChip(
+                                visible = settings.riskRadarEnabled && gameState.dangerThreats.isNotEmpty() && !gameState.isMatchOver,
+                                threatTileCount = gameState.dangerThreats.size,
+                                doubleDice = gameState.doubleDiceEnabled,
+                                onInspect = { showXRaySheet = true }
+                            )
+                            AiCoachBanner(
+                                advice = aiCoachAdvice,
+                                visible = settings.aiMoveCoachEnabled && aiCoachAdvice != null && pendingConfirmMove == null,
+                                onApplyCoach = {
+                                    aiCoachAdvice?.let { onTokenTap(it.seatIndex, it.tokenId) }
+                                },
+                                onOpenXRay = { showXRaySheet = true }
                             )
                             ConfirmMoveBar(
                                 move = pendingConfirmMove,
+                                diceChoices = pendingDiceChoices,
                                 accentColor = activeColor,
+                                onSelectChoice = onSelectMoveOption,
                                 onConfirm = onConfirmMove,
                                 onCancel = onCancelConfirmMove
                             )
                             BottomDiceDock(
                                 gameState = gameState,
                                 diceDisplayFace = diceDisplayFace,
+                                diceDisplayFace2 = diceDisplayFace2,
                                 activeColor = activeColor,
                                 canHumanRoll = canHumanRoll,
                                 showRotateButton = settings.autoRotateBoard,
@@ -251,6 +288,7 @@ fun GameScreen(
                             onBack = { showExitDialog = true },
                             onToggleSound = onToggleSound,
                             onOpenRules = onOpenRulesGuide,
+                            onOpenXRay = { showXRaySheet = true },
                             onRestart = onRestartMatch,
                             onToggleRotationControls = { showRotationRow = !showRotationRow }
                         )
@@ -281,32 +319,56 @@ fun GameScreen(
                             visible = showRotationRow,
                             currentDeg = rotationDegrees,
                             autoRotate = settings.autoRotateToCurrent,
+                            keepAiFixed = settings.keepAiFixedRotation,
                             onRotate90 = onRotate90,
                             onSetRotation = onSetRotation,
-                            onToggleAutoRotate = onToggleAutoRotate
+                            onToggleAutoRotate = onToggleAutoRotate,
+                            onToggleKeepAiFixed = onToggleKeepAiFixed
                         )
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = true)
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             LudoBoardCanvas(
                                 gameState = gameState,
                                 rotationDegrees = rotationDegrees,
                                 darkTheme = isDark,
+                                boardScale = settings.boardScale,
+                                tokenScale = settings.tokenScale,
                                 showMoveHints = settings.showMoveHints,
+                                coachAdvice = aiCoachAdvice,
+                                showCoachHighlight = settings.aiMoveCoachEnabled,
+                                showRiskRadar = settings.riskRadarEnabled,
                                 pendingConfirmTokenKey = pendingKey,
-                                onTokenTap = onTokenTap,
-                                modifier = Modifier.fillMaxWidth()
+                                onTokenTap = onTokenTap
                             )
                         }
 
+                        RiskRadarChip(
+                            visible = settings.riskRadarEnabled && gameState.dangerThreats.isNotEmpty() && !gameState.isMatchOver,
+                            threatTileCount = gameState.dangerThreats.size,
+                            doubleDice = gameState.doubleDiceEnabled,
+                            onInspect = { showXRaySheet = true }
+                        )
+
+                        AiCoachBanner(
+                            advice = aiCoachAdvice,
+                            visible = settings.aiMoveCoachEnabled && aiCoachAdvice != null && pendingConfirmMove == null,
+                            onApplyCoach = {
+                                aiCoachAdvice?.let { onTokenTap(it.seatIndex, it.tokenId) }
+                            },
+                            onOpenXRay = { showXRaySheet = true }
+                        )
+
                         ConfirmMoveBar(
                             move = pendingConfirmMove,
+                            diceChoices = pendingDiceChoices,
                             accentColor = activeColor,
+                            onSelectChoice = onSelectMoveOption,
                             onConfirm = onConfirmMove,
                             onCancel = onCancelConfirmMove
                         )
@@ -340,6 +402,7 @@ fun GameScreen(
                         BottomDiceDock(
                             gameState = gameState,
                             diceDisplayFace = diceDisplayFace,
+                            diceDisplayFace2 = diceDisplayFace2,
                             activeColor = activeColor,
                             canHumanRoll = canHumanRoll,
                             showRotateButton = settings.autoRotateBoard,
@@ -391,6 +454,16 @@ fun GameScreen(
         }
     }
 
+    if (showXRaySheet) {
+        AiXRaySheet(
+            gameState = gameState,
+            personality = settings.aiPersonality,
+            onApplyMove = onSelectMoveOption,
+            onOpenAiLab = onOpenAiLab,
+            onDismiss = { showXRaySheet = false }
+        )
+    }
+
     if (showExitDialog) {
         AlertDialog(
             onDismissRequest = { showExitDialog = false },
@@ -422,9 +495,147 @@ fun GameScreen(
 }
 
 @Composable
+private fun RiskRadarChip(
+    visible: Boolean,
+    threatTileCount: Int,
+    doubleDice: Boolean,
+    onInspect: () -> Unit = {}
+) {
+    AnimatedVisibility(visible = visible) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onInspect)
+                .testTag("risk_radar_chip"),
+            shape = RoundedCornerShape(10.dp),
+            color = Color(0xFFFEF2F2),
+            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.65f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = Color(0xFFDC2626),
+                        modifier = Modifier.padding(end = 2.dp)
+                    )
+                    Text(
+                        "Risk Radar: $threatTileCount tile${if (threatTileCount == 1) "" else "s"} in ${if (doubleDice) "1–12" else "1–6"} range",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF991B1B),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    "Inspect",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB91C1C),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCoachBanner(
+    advice: AiCoachAdvice?,
+    visible: Boolean,
+    onApplyCoach: () -> Unit,
+    onOpenXRay: () -> Unit = {}
+) {
+    AnimatedVisibility(visible = visible && advice != null) {
+        advice?.let { tip ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onApplyCoach)
+                    .testTag("ai_coach_banner"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                border = BorderStroke(1.5.dp, Color(0xFF06B6D4))
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "Coach: ${tip.headline}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (tip.diceLabel.isNotBlank()) {
+                                Surface(
+                                    color = Color(0xFF0284C7),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        tip.diceLabel,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            "${tip.reason} • ${tip.sourceLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenXRay,
+                        modifier = Modifier.testTag("coach_xray_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Psychology,
+                            contentDescription = "Inspect AI Brain X-Ray",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ConfirmMoveBar(
     move: MoveOption?,
+    diceChoices: List<MoveOption>,
     accentColor: PlayerColor,
+    onSelectChoice: (MoveOption) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -436,43 +647,82 @@ private fun ConfirmMoveBar(
                 color = accentColor.primaryColor.copy(alpha = 0.14f),
                 border = BorderStroke(1.5.dp, accentColor.primaryColor)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (m.isCapture) "Capture Move (+${m.scoreGain} pts)"
-                            else if (m.isHomeEntry) "Home Entry! (+${m.scoreGain} pts)"
-                            else if (m.isExit) "Exit Yard (+${m.scoreGain} pts)"
-                            else "Confirm Move (+${m.scoreGain} pts)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor.primaryColor
-                        )
-                        Text(
-                            "Tap Move Here or tap token again",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onCancel,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel move")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (diceChoices.size > 1) "Pick Die for This Token"
+                                else if (m.isCapture) "Capture Move (+${m.scoreGain} pts)"
+                                else if (m.isHomeEntry) "Home Entry! (+${m.scoreGain} pts)"
+                                else if (m.isExit) "Exit Yard (+${m.scoreGain} pts)"
+                                else "Confirm Move (+${m.scoreGain} pts)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor.primaryColor
+                            )
+                            Text(
+                                if (diceChoices.size > 1) "Tap either die or the combined sum"
+                                else "Tap Move or tap token again",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onCancel,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel move")
+                        }
+                        if (diceChoices.size <= 1) {
+                            Button(
+                                onClick = onConfirm,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(48.dp).testTag("confirm_move_button")
+                            ) {
+                                Icon(Icons.Rounded.Check, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Move", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
-                    Button(
-                        onClick = onConfirm,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp).testTag("confirm_move_button")
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Move", color = Color.White, fontWeight = FontWeight.Bold)
+
+                    if (diceChoices.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            diceChoices.forEach { opt ->
+                                val isCombo = opt.consumedDice.size >= 2
+                                Button(
+                                    onClick = { onSelectChoice(opt) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = when {
+                                            opt.isCapture -> Color(0xFFDC2626)
+                                            isCombo -> Color(0xFF0284C7)
+                                            else -> MaterialTheme.colorScheme.primary
+                                        }
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Text(
+                                        if (opt.diceLabel.isNotBlank()) opt.diceLabel else "+${opt.toSteps - opt.fromSteps}",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -490,6 +740,7 @@ private fun GameTopActionBar(
     onBack: () -> Unit,
     onToggleSound: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenXRay: () -> Unit = {},
     onRestart: () -> Unit,
     onToggleRotationControls: () -> Unit
 ) {
@@ -514,6 +765,7 @@ private fun GameTopActionBar(
                 }
                 val modeTag = buildString {
                     append(gameState.rulesPreset.label)
+                    if (gameState.doubleDiceEnabled) append(" • 2x Dice")
                     if (!gameState.roomCode.isNullOrBlank()) append(" • ${gameState.roomCode}")
                     append(" • ${rotationDegrees.toInt()}°")
                     if (autoRotate) append(" Auto")
@@ -522,6 +774,9 @@ private fun GameTopActionBar(
             }
         }
         Row {
+            IconButton(onClick = onOpenXRay, modifier = Modifier.testTag("game_xray_button")) {
+                Icon(Icons.Rounded.Psychology, contentDescription = "AI Brain X-Ray", tint = MaterialTheme.colorScheme.primary)
+            }
             if (showRotateButton) {
                 IconButton(onClick = onToggleRotationControls, modifier = Modifier.testTag("game_rotate_menu_button")) {
                     Icon(Icons.Rounded.RotateRight, contentDescription = "Board rotation controls")
@@ -548,9 +803,11 @@ private fun RotationQuickBar(
     visible: Boolean,
     currentDeg: Float,
     autoRotate: Boolean,
+    keepAiFixed: Boolean,
     onRotate90: () -> Unit,
     onSetRotation: (Float) -> Unit,
-    onToggleAutoRotate: () -> Unit
+    onToggleAutoRotate: () -> Unit,
+    onToggleKeepAiFixed: () -> Unit
 ) {
     AnimatedVisibility(visible = visible) {
         Surface(
@@ -559,48 +816,86 @@ private fun RotationQuickBar(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(0f, 90f, 180f, 270f).forEach { deg ->
-                    val selected = (currentDeg % 360f) == deg
-                    Surface(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0f, 90f, 180f, 270f).forEach { deg ->
+                        val selected = (currentDeg % 360f) == deg
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSetRotation(deg) },
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    "${deg.toInt()}°",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleAutoRotate,
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSetRotation(deg) },
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (autoRotate) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            )
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.AutoMode,
+                            contentDescription = "Auto-rotate to current player",
+                            tint = if (autoRotate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onRotate90) {
+                        Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate 90 degrees")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (autoRotate) "Smart Auto-Rotate ON" else "Manual Angle Mode",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        onClick = onToggleKeepAiFixed,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (keepAiFixed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.SmartToy,
+                                contentDescription = null,
+                                tint = if (keepAiFixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Text(
-                                "${deg.toInt()}°",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
+                                if (keepAiFixed) "Keep AI Fixed: ON" else "Keep AI Fixed: OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (keepAiFixed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
-                }
-                IconButton(
-                    onClick = onToggleAutoRotate,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (autoRotate) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoMode,
-                        contentDescription = "Auto-rotate to current player",
-                        tint = if (autoRotate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onRotate90) {
-                    Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate 90 degrees")
                 }
             }
         }
@@ -611,6 +906,7 @@ private fun RotationQuickBar(
 private fun BottomDiceDock(
     gameState: GameState,
     diceDisplayFace: Int,
+    diceDisplayFace2: Int,
     activeColor: PlayerColor,
     canHumanRoll: Boolean,
     showRotateButton: Boolean,
@@ -620,11 +916,16 @@ private fun BottomDiceDock(
 ) {
     val active = gameState.activePlayer
     val statusHeadline = when {
-        gameState.phase == TurnPhase.ROLLING -> "Rolling..."
-        gameState.phase == TurnPhase.WAIT_MOVE && active?.isAi == false ->
-            "Tap a glowing token (${gameState.legalMoves.size} move${if (gameState.legalMoves.size == 1) "" else "s"})"
+        gameState.phase == TurnPhase.ROLLING -> if (gameState.doubleDiceEnabled) "Rolling 2 dice..." else "Rolling..."
+        gameState.phase == TurnPhase.WAIT_MOVE && active?.isAi == false -> {
+            if (gameState.doubleDiceEnabled && gameState.remainingDice.isNotEmpty()) {
+                "Play dice: ${gameState.remainingDice.joinToString(" & ")}"
+            } else {
+                "Tap a glowing token (${gameState.legalMoves.size} move${if (gameState.legalMoves.size == 1) "" else "s"})"
+            }
+        }
         active?.isAi == true -> "${active.name} thinking..."
-        canHumanRoll -> "${active?.name}: Tap die to roll"
+        canHumanRoll -> if (gameState.doubleDiceEnabled) "${active?.name}: Tap dice to roll" else "${active?.name}: Tap die to roll"
         else -> "Preparing turn..."
     }
     val subLine = when {
@@ -632,6 +933,18 @@ private fun BottomDiceDock(
         gameState.moveLog.isNotEmpty() -> gameState.moveLog.first()
         else -> "Roll 6 to launch a token"
     }
+
+    // Track which die is visually spent during Double Dice turns
+    val isDie1Spent = gameState.doubleDiceEnabled &&
+        gameState.phase == TurnPhase.WAIT_MOVE &&
+        gameState.diceValues.size == 2 &&
+        gameState.remainingDice.size == 1 &&
+        gameState.remainingDice[0] != gameState.diceValues[0]
+    val isDie2Spent = gameState.doubleDiceEnabled &&
+        gameState.phase == TurnPhase.WAIT_MOVE &&
+        gameState.diceValues.size == 2 &&
+        gameState.remainingDice.size == 1 &&
+        !isDie1Spent
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -644,9 +957,9 @@ private fun BottomDiceDock(
         )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             IconButton(
                 onClick = onUndo,
@@ -674,14 +987,39 @@ private fun BottomDiceDock(
                 )
             }
 
-            DieWidget(
-                face = diceDisplayFace,
-                accentColor = activeColor,
-                enabled = canHumanRoll,
-                rolling = gameState.phase == TurnPhase.ROLLING,
-                onRoll = onRollDice,
-                size = 64.dp
-            )
+            if (gameState.doubleDiceEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DieWidget(
+                        face = diceDisplayFace,
+                        accentColor = activeColor,
+                        enabled = canHumanRoll,
+                        rolling = gameState.phase == TurnPhase.ROLLING,
+                        isSpent = isDie1Spent,
+                        testTag = "dice_roll_button",
+                        onRoll = onRollDice,
+                        size = 54.dp
+                    )
+                    DieWidget(
+                        face = diceDisplayFace2,
+                        accentColor = activeColor,
+                        enabled = canHumanRoll,
+                        rolling = gameState.phase == TurnPhase.ROLLING,
+                        isSpent = isDie2Spent,
+                        testTag = "dice_roll_button_2",
+                        onRoll = onRollDice,
+                        size = 54.dp
+                    )
+                }
+            } else {
+                DieWidget(
+                    face = diceDisplayFace,
+                    accentColor = activeColor,
+                    enabled = canHumanRoll,
+                    rolling = gameState.phase == TurnPhase.ROLLING,
+                    onRoll = onRollDice,
+                    size = 64.dp
+                )
+            }
 
             if (showRotateButton) {
                 IconButton(

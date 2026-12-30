@@ -8,23 +8,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/**
- * Pure JSON snapshot persistence for zero-loss background survival.
- * Saves active match state on every move/roll and on ON_PAUSE/ON_STOP lifecycle events.
- */
-data class SavedGameEnvelope(
-    val gameStateJson: String,
-    val rotationDeg: Float,
-    val diceDisplayFace: Int,
-    val savedAtMillis: Long
-)
-
 data class SerializableGameSnapshot(
     val players: List<SerializablePlayer>,
     val currentTurnIndex: Int,
     val diceValue: Int?,
+    val diceValues: List<Int> = emptyList(),
+    val remainingDice: List<Int> = emptyList(),
     val lastDiceRoll: Int?,
     val consecutiveSixes: Int,
+    val doubleDiceEnabled: Boolean = false,
     val phaseName: String,
     val turnNumber: Int,
     val elapsedSeconds: Long,
@@ -94,8 +86,11 @@ class GameSnapshotStore(context: Context) {
                 },
                 currentTurnIndex = state.currentTurnIndex,
                 diceValue = state.diceValue,
+                diceValues = state.diceValues,
+                remainingDice = state.remainingDice,
                 lastDiceRoll = state.lastDiceRoll,
                 consecutiveSixes = state.consecutiveSixes,
+                doubleDiceEnabled = state.doubleDiceEnabled,
                 phaseName = state.phase.name,
                 turnNumber = state.turnNumber,
                 elapsedSeconds = state.elapsedSeconds,
@@ -113,10 +108,11 @@ class GameSnapshotStore(context: Context) {
                 diceDisplayFace = diceDisplayFace,
                 savedAtMillis = System.currentTimeMillis()
             )
+            val json = adapter.toJson(payload)
             val tmp = File(snapshotFile.parentFile, "active_game_snapshot.tmp")
-            tmp.writeText(adapter.toJson(payload))
+            tmp.writeText(json)
             if (!tmp.renameTo(snapshotFile)) {
-                snapshotFile.writeText(adapter.toJson(payload))
+                snapshotFile.writeText(json)
                 tmp.delete()
             }
         }

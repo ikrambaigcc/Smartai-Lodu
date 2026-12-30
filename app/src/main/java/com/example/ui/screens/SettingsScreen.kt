@@ -20,16 +20,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
@@ -47,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,10 +70,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AiPersonality
 import com.example.model.AiSpeed
 import com.example.model.AppSettings
+import com.example.model.BoardSizePreset
 import com.example.model.GreetingLanguage
 import com.example.model.ThemeMode
+import com.example.model.TokenSizePreset
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,12 +85,21 @@ fun SettingsScreen(
     settings: AppSettings,
     onBack: () -> Unit,
     onOpenRulesGuide: () -> Unit,
+    onOpenAiLab: () -> Unit = {},
     onOpenBrandingKit: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleHaptics: () -> Unit,
+    onToggleVoiceCallout: () -> Unit = {},
+    onSetAudioVolume: (Float) -> Unit = {},
+    onToggleDoubleDice: () -> Unit = {},
+    onToggleAiMoveCoach: () -> Unit = {},
+    onToggleRiskRadar: () -> Unit = {},
+    onToggleExternalAiAdapter: () -> Unit = {},
+    onSetAiPersonality: (AiPersonality) -> Unit = {},
     onToggleAutoRotateBoard: () -> Unit,
     onToggleAutoRotateToCurrent: () -> Unit,
+    onToggleKeepAiFixedRotation: () -> Unit = {},
     onToggleShowMoveHints: () -> Unit,
     onToggleConfirmBeforeMove: () -> Unit,
     onToggleTurnTimer: () -> Unit,
@@ -89,6 +107,10 @@ fun SettingsScreen(
     onToggleOfflineOnlineFallback: () -> Unit,
     onToggleKeepScreenAwake: () -> Unit,
     onToggleBackgroundStateSave: () -> Unit,
+    onSetBoardSizePreset: (BoardSizePreset) -> Unit = {},
+    onSetBoardScale: (Float) -> Unit = {},
+    onSetTokenSizePreset: (TokenSizePreset) -> Unit = {},
+    onSetTokenScale: (Float) -> Unit = {},
     onSetAiSpeed: (AiSpeed) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDefaultRotation: (Float) -> Unit,
@@ -142,27 +164,181 @@ fun SettingsScreen(
                 }
 
                 // 1. Audio & Feel
-                SectionHeader("Audio & Feedback")
+                SectionHeader("Audio, Voice & Feedback")
                 SettingCard {
                     ToggleRow(
                         icon = Icons.Rounded.VolumeUp,
                         title = "Sound Effects",
-                        guidance = "OFF mutes synthesized PCM clicks, dice rattles, capture zings, and victory chimes.",
+                        guidance = "OFF mutes synthesized PCM clicks, dice rattles, landing pops, capture zings, and victory chimes.",
                         checked = settings.soundEnabled,
                         onToggle = onToggleSound,
                         testTag = "toggle_sound"
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Master Audio Volume", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "${(settings.audioVolume * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = settings.audioVolume,
+                            onValueChange = onSetAudioVolume,
+                            valueRange = 0f..1f,
+                            enabled = settings.soundEnabled
+                        )
+                    }
+                    ToggleRow(
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        title = "Voice Dice Callout (1–6)",
+                        guidance = "Speaks rolled numbers aloud using your device's built-in offline Text-to-Speech (EN/UR).",
+                        checked = settings.voiceCalloutEnabled,
+                        onToggle = onToggleVoiceCallout,
+                        testTag = "toggle_voice_callout"
+                    )
                     ToggleRow(
                         icon = Icons.Rounded.Vibration,
                         title = "Haptics / Vibration",
-                        guidance = "ON gives crisp tactile buzzes when rolling the die, capturing pawns, or rolling three 6s.",
+                        guidance = "ON gives crisp tactile buzzes when rolling dice, capturing pawns, or rolling three 6s.",
                         checked = settings.hapticsEnabled,
                         onToggle = onToggleHaptics,
                         testTag = "toggle_haptics"
                     )
                 }
 
-                // 2. Board Rotation & Clarity
+                // 2. SmartAI Helpers & Double Dice
+                SectionHeader("SmartAI Helpers & Dice Mode")
+                SettingCard {
+                    ToggleRow(
+                        icon = Icons.Rounded.Casino,
+                        title = "Double Dice Mode (2× 1–6)",
+                        guidance = "ON rolls two 1–6 dice together with individual or combined sum moves. Takes effect on new matches.",
+                        checked = settings.doubleDiceEnabled,
+                        onToggle = onToggleDoubleDice,
+                        testTag = "toggle_double_dice"
+                    )
+                    ToggleRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "AI Move Coach",
+                        guidance = "Highlights the best token in emerald/cyan with a 1-line tactical reason at 0ms offline latency.",
+                        checked = settings.aiMoveCoachEnabled,
+                        onToggle = onToggleAiMoveCoach,
+                        testTag = "toggle_ai_coach"
+                    )
+                    ToggleRow(
+                        icon = Icons.Rounded.Shield,
+                        title = "Risk & Capture Radar",
+                        guidance = "Shows warning badges on unprotected squares where an opponent can capture within 1–6 (or 1–12) steps.",
+                        checked = settings.riskRadarEnabled,
+                        onToggle = onToggleRiskRadar,
+                        testTag = "toggle_risk_radar"
+                    )
+                    ToggleRow(
+                        icon = Icons.Rounded.CloudDone,
+                        title = "Optional External AI Adapter",
+                        guidance = "No API key embedded in client code. Toggleable adapter safely falls back to 0ms Local Tactical AI offline.",
+                        checked = settings.externalAiAdapterEnabled,
+                        onToggle = onToggleExternalAiAdapter,
+                        testTag = "toggle_external_ai_adapter"
+                    )
+                    Text("AI Tactical Personality", style = MaterialTheme.typography.labelLarge)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AiPersonality.entries.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { p ->
+                                    PillChoice(
+                                        label = p.label,
+                                        selected = settings.aiPersonality == p,
+                                        onClick = { onSetAiPersonality(p) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAiLab,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_open_ai_lab_button")
+                    ) {
+                        Text("Open AI Drill & Mechanism Lab", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // 3. Oversized Board & Token Geometry
+                SectionHeader("Board & Token Sizing")
+                SettingCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Board Size (${(settings.boardScale * 100).roundToInt()}%)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BoardSizePreset.entries.take(3).forEach { preset ->
+                                PillChoice(
+                                    label = preset.label,
+                                    selected = settings.boardSizePreset == preset,
+                                    onClick = { onSetBoardSizePreset(preset) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BoardSizePreset.entries.drop(3).forEach { preset ->
+                                PillChoice(
+                                    label = preset.label,
+                                    selected = settings.boardSizePreset == preset,
+                                    onClick = { onSetBoardSizePreset(preset) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    Slider(
+                        value = settings.boardScale,
+                        onValueChange = onSetBoardScale,
+                        valueRange = 0.80f..1.0f
+                    )
+
+                    Text(
+                        "Token Size (${(settings.tokenScale * 100).roundToInt()}%)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TokenSizePreset.entries.forEach { preset ->
+                            PillChoice(
+                                label = preset.label,
+                                selected = settings.tokenSizePreset == preset,
+                                onClick = { onSetTokenSizePreset(preset) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Slider(
+                        value = settings.tokenScale,
+                        onValueChange = onSetTokenScale,
+                        valueRange = 0.95f..1.38f
+                    )
+                    Text(
+                        "Oversized & Jumbo tokens automatically adjust fan spacing so stacked pawns stay easy to tap.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // 4. Board Rotation & Clarity
                 SectionHeader("Board Rotation & Visual Hints")
                 SettingCard {
                     ToggleRow(
@@ -182,9 +358,17 @@ fun SettingsScreen(
                         testTag = "toggle_rotate_current"
                     )
                     ToggleRow(
+                        icon = Icons.Rounded.SmartToy,
+                        title = "Keep AI Fixed (Auto-Rotate)",
+                        guidance = "Prevents the board from spinning during bot turns so the table stays steady while AI plays.",
+                        checked = settings.keepAiFixedRotation,
+                        onToggle = onToggleKeepAiFixedRotation,
+                        testTag = "toggle_keep_ai_fixed"
+                    )
+                    ToggleRow(
                         icon = Icons.Rounded.Visibility,
                         title = "Show Move Hints",
-                        guidance = "Highlights exact destination squares in emerald (or red for captures) whenever you have legal moves.",
+                        guidance = "Highlights exact destination squares in emerald (or red for captures, sky-blue for Double Dice combos).",
                         checked = settings.showMoveHints,
                         onToggle = onToggleShowMoveHints,
                         testTag = "toggle_move_hints"
@@ -192,7 +376,7 @@ fun SettingsScreen(
                     ToggleRow(
                         icon = Icons.Rounded.CheckCircle,
                         title = "Confirm Before Move",
-                        guidance = "Two-step safety mode: first tap previews your move destination; second tap or 'Move Here' confirms it.",
+                        guidance = "Two-step safety mode: first tap previews your move destination; second tap or 'Move' confirms it.",
                         checked = settings.confirmBeforeMove,
                         onToggle = onToggleConfirmBeforeMove,
                         testTag = "toggle_confirm_move"

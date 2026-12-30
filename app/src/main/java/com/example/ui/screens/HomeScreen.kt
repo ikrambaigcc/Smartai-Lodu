@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Settings
@@ -69,6 +70,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.DailyStreakInfo
 import com.example.model.Difficulty
+import com.example.model.DrillProgress
 import com.example.model.GuestRoomInfo
 import com.example.model.MatchMode
 import com.example.model.SavedMatchSummary
@@ -80,6 +82,7 @@ fun HomeScreen(
     selectedDifficulty: Difficulty,
     selectedMatchMode: MatchMode,
     dailyStreak: DailyStreakInfo,
+    drillProgress: DrillProgress = DrillProgress(),
     savedMatchSummary: SavedMatchSummary?,
     guestRoomInfo: GuestRoomInfo?,
     guestRoomBusy: Boolean,
@@ -92,6 +95,7 @@ fun HomeScreen(
     onDiscardSavedMatch: () -> Unit,
     onQuickPlay: () -> Unit,
     onOpenSetup: () -> Unit,
+    onOpenAiLab: () -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRulesGuide: () -> Unit,
@@ -503,6 +507,59 @@ fun HomeScreen(
                         onClick = onOpenBrandingKit,
                         modifier = Modifier.weight(1f).testTag("open_branding_kit_button")
                     )
+                }
+
+                // AI Drill & Mechanism Lab entry card
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenAiLab)
+                        .testTag("open_ai_lab_button"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Psychology, contentDescription = null, tint = Color.White)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "AI Drill & Mechanism Lab",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                "${drillProgress.solvedDrillIds.size}/6 tactical drills mastered • X-Ray weights • AI vs AI Arena",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                "Open",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Privacy Policy footer link

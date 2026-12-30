@@ -89,6 +89,20 @@ enum class MatchMode(val label: String) {
     ONLINE_GUEST("Online Guest")
 }
 
+enum class BoardSizePreset(val label: String, val scaleFactor: Float) {
+    COMPACT("Compact", 0.84f),
+    STANDARD("Standard", 0.92f),
+    LARGE("Large", 0.98f),
+    XL("XL", 1.0f),
+    AUTO_FIT("Auto-Fit", 1.0f)
+}
+
+enum class TokenSizePreset(val label: String, val scaleMultiplier: Float) {
+    LARGE("Large", 1.06f),
+    EXTRA_LARGE("XL", 1.20f),
+    JUMBO("Jumbo", 1.34f)
+}
+
 enum class RulesPreset(
     val label: String,
     val description: String,
@@ -129,9 +143,9 @@ enum class TurnPhase {
 }
 
 data class TokenState(
-    val id: Int, // 0..3 within seat
+    val id: Int,
     val color: PlayerColor,
-    val steps: Int = -1 // -1 = yard, 0 = start tile, 1..50 = track, 51..55 = home stretch, 56 = home
+    val steps: Int = -1
 ) {
     val inYard: Boolean get() = steps < 0
     val isHome: Boolean get() = steps == 56
@@ -179,7 +193,31 @@ data class MoveOption(
     val capturedCount: Int,
     val isSafeLanding: Boolean,
     val isHomeEntry: Boolean,
-    val scoreGain: Int
+    val scoreGain: Int,
+    val consumedDice: List<Int> = emptyList(),
+    val diceLabel: String = ""
+)
+
+data class AiCoachAdvice(
+    val seatIndex: Int,
+    val tokenId: Int,
+    val headline: String,
+    val reason: String,
+    val scoreDelta: Int,
+    val diceLabel: String = "",
+    val sourceLabel: String = "Local AI"
+)
+
+data class PostMatchRecap(
+    val headline: String,
+    val headlineUrdu: String,
+    val mvpName: String,
+    val turningPoint: String,
+    val turningPointUrdu: String,
+    val luckVsStrategy: String,
+    val luckVsStrategyUrdu: String,
+    val totalCaptures: Int,
+    val totalSixes: Int
 )
 
 data class ScoreSnapshot(
@@ -195,6 +233,8 @@ data class GameSnapshot(
     val players: List<PlayerState>,
     val currentTurnIndex: Int,
     val diceValue: Int?,
+    val diceValues: List<Int>,
+    val remainingDice: List<Int>,
     val consecutiveSixes: Int,
     val phase: TurnPhase,
     val legalMoves: List<MoveOption>,
@@ -206,10 +246,15 @@ data class GameState(
     val players: List<PlayerState> = emptyList(),
     val currentTurnIndex: Int = 0,
     val diceValue: Int? = null,
+    val diceValues: List<Int> = emptyList(),
+    val remainingDice: List<Int> = emptyList(),
     val lastDiceRoll: Int? = null,
     val consecutiveSixes: Int = 0,
+    val doubleDiceEnabled: Boolean = false,
     val phase: TurnPhase = TurnPhase.WAIT_ROLL,
     val legalMoves: List<MoveOption> = emptyList(),
+    val aiCoachAdvice: AiCoachAdvice? = null,
+    val dangerThreats: Map<Int, Int> = emptyMap(), // globalTrackIndex -> count of opponent threats
     val turnNumber: Int = 1,
     val elapsedSeconds: Long = 0L,
     val turnTimeRemaining: Int = 20,
@@ -247,10 +292,22 @@ data class GuestRoomInfo(
 data class AppSettings(
     val soundEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
+    val voiceCalloutEnabled: Boolean = false,
+    val audioVolume: Float = 0.85f,
     val aiSpeed: AiSpeed = AiSpeed.NORMAL,
     val themeMode: ThemeMode = ThemeMode.CLASSIC_LIGHT,
+    val boardSizePreset: BoardSizePreset = BoardSizePreset.AUTO_FIT,
+    val boardScale: Float = 1.0f,
+    val tokenSizePreset: TokenSizePreset = TokenSizePreset.EXTRA_LARGE,
+    val tokenScale: Float = 1.20f,
+    val doubleDiceEnabled: Boolean = false,
+    val aiMoveCoachEnabled: Boolean = true,
+    val riskRadarEnabled: Boolean = true,
+    val externalAiAdapterEnabled: Boolean = false,
+    val aiPersonality: AiPersonality = AiPersonality.BALANCED,
     val autoRotateBoard: Boolean = true,
     val autoRotateToCurrent: Boolean = false,
+    val keepAiFixedRotation: Boolean = true,
     val showMoveHints: Boolean = true,
     val confirmBeforeMove: Boolean = false,
     val turnTimerEnabled: Boolean = false,

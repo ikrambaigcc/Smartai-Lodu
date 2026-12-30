@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.engine.LudoBoardLayout
+import com.example.model.AiCoachAdvice
 import com.example.model.GameState
 import com.example.model.PlayerColor
 import com.example.model.TurnPhase
@@ -55,6 +57,7 @@ private data class RenderedTokenPos(
     val gridX: Float,
     val gridY: Float,
     val isMovable: Boolean,
+    val isCoachRecommended: Boolean,
     val scaleFactor: Float,
     val isHome: Boolean
 )
@@ -70,7 +73,12 @@ fun LudoBoardCanvas(
     gameState: GameState,
     rotationDegrees: Float,
     darkTheme: Boolean,
+    boardScale: Float = 1.0f,
+    tokenScale: Float = 1.2f,
     showMoveHints: Boolean = true,
+    coachAdvice: AiCoachAdvice? = null,
+    showCoachHighlight: Boolean = true,
+    showRiskRadar: Boolean = true,
     pendingConfirmTokenKey: String? = null,
     onTokenTap: (seatIndex: Int, tokenId: Int) -> Unit,
     modifier: Modifier = Modifier
@@ -80,6 +88,8 @@ fun LudoBoardCanvas(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
         label = "board_rotation"
     )
+    val clampedBoardScale = boardScale.coerceIn(0.80f, 1.0f)
+    val clampedTokenScale = tokenScale.coerceIn(0.95f, 1.38f)
 
     val pulseTransition = rememberInfiniteTransition(label = "movable_pulse")
     val pulse by pulseTransition.animateFloat(
@@ -93,11 +103,15 @@ fun LudoBoardCanvas(
     )
 
     val latestRendered = remember { mutableStateOf<List<RenderedTokenPos>>(emptyList()) }
+    val isHumanMovePhase = gameState.phase == TurnPhase.WAIT_MOVE && gameState.activePlayer?.isAi == false
     val legalSet = remember(gameState.legalMoves, gameState.phase, gameState.currentTurnIndex) {
-        if (gameState.phase == TurnPhase.WAIT_MOVE && gameState.activePlayer?.isAi == false) {
+        if (isHumanMovePhase) {
             gameState.legalMoves.map { "${it.seatIndex}_${it.tokenId}" }.toSet()
         } else emptySet()
     }
+    val coachTokenKey = if (showCoachHighlight && isHumanMovePhase && coachAdvice != null) {
+        "${coachAdvice.seatIndex}_${coachAdvice.tokenId}"
+    } else null
 
     val boardFrameColor = if (darkTheme) Color(0xFF1F3047) else Color(0xFFDAE5DC)
     val trackTileColor = if (darkTheme) Color(0xFF17243A) else Color(0xFFFBFCF9)
@@ -108,6 +122,7 @@ fun LudoBoardCanvas(
 
     Box(
         modifier = modifier
+            .fillMaxWidth(clampedBoardScale)
             .aspectRatio(1f)
             .shadow(12.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
@@ -217,6 +232,46 @@ fun LudoBoardCanvas(
                             color = startColor.primaryColor.copy(alpha = 0.85f)
                         )
                     }
+
+                    // Risk & Capture Radar: danger badge on threatened main-track cells
+                    val threatCount = if (showRiskRadar) gameState.dangerThreats[globalIdx] ?: 0 else 0
+                    if (threatCount > 0) {
+                        drawRect(
+                            color = Color(0xFFEF4444).copy(alpha = 0.14f + pulse * 0.12f),
+                            topLeft = Offset(left + 1.5f, top + 1.5f),
+                            size = Size(cell - 3f, cell - 3f)
+                        )
+                        drawRect(
+                            color = Color(0xFFDC2626).copy(alpha = 0.65f + pulse * 0.25f),
+                            topLeft = Offset(left + 2f, top + 2f),
+                            size = Size(cell - 4f, cell - 4f),
+                            style = Stroke(width = 2.6f)
+                        )
+                        val badgeCenter = Offset(left + cell * 0.78f, top + cell * 0.22f)
+                        drawCircle(
+                            color = if (threatCount >= 2) Color(0xFFB91C1C) else Color(0xFFD97706),
+                            radius = cell * 0.17f,
+                            center = badgeCenter
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = cell * 0.17f,
+                            center = badgeCenter,
+                            style = Stroke(width = 1.6f)
+                        )
+                        // Small crisp exclamation mark inside badge
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(badgeCenter.x, badgeCenter.y - cell * 0.09f),
+                            end = Offset(badgeCenter.x, badgeCenter.y + cell * 0.02f),
+                            strokeWidth = 2.2f
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = cell * 0.03f,
+                            center = Offset(badgeCenter.x, badgeCenter.y + cell * 0.08f)
+                        )
+                    }
                 }
 
                 // Draw 5-tile colored home lanes
@@ -253,7 +308,8 @@ fun LudoBoardCanvas(
                                 .add(Triple(player.seatIndex, token.id, Pair(player.color, token.steps)))
                         } else {
                             val (gx, gy) = LudoBoardLayout.tokenGridPosition(player.color, token.id, token.steps)
-                            val isMovable = "${player.seatIndex}_${token.id}" in legalSet
+                            val tokenKey = "${player.seatIndex}_${token.id}"
+                            val isMovable = tokenKey in legalSet
                             renderedList += RenderedTokenPos(
                                 seatIndex = player.seatIndex,
                                 tokenId = token.id,
@@ -261,25 +317,33 @@ fun LudoBoardCanvas(
                                 gridX = gx,
                                 gridY = gy,
                                 isMovable = isMovable,
-                                scaleFactor = if (token.isHome) 0.68f else 1.08f,
+                                isCoachRecommended = tokenKey == coachTokenKey,
+                                scaleFactor = if (token.isHome) 0.66f else 1.06f,
                                 isHome = token.isHome
                             )
                         }
                     }
                 }
 
+                // Dynamic fan/offset spacing scaled slightly with tokenScale so oversized pawns stay clickable
+                val fanBoost = ((clampedTokenScale - 0.95f) * 0.16f).coerceIn(0f, 0.08f)
                 grouped.values.forEach { stack ->
                     val count = stack.size
                     val offsets = when (count) {
                         1 -> listOf(0f to 0f)
-                        2 -> listOf(-0.22f to -0.14f, 0.22f to 0.14f)
-                        3 -> listOf(-0.24f to 0.16f, 0.24f to 0.16f, 0f to -0.22f)
-                        else -> listOf(-0.24f to -0.24f, 0.24f to -0.24f, -0.24f to 0.24f, 0.24f to 0.24f)
+                        2 -> listOf((-0.24f - fanBoost) to -0.14f, (0.24f + fanBoost) to 0.14f)
+                        3 -> listOf((-0.25f - fanBoost) to 0.17f, (0.25f + fanBoost) to 0.17f, 0f to (-0.23f - fanBoost))
+                        else -> listOf(
+                            (-0.25f - fanBoost) to (-0.24f - fanBoost),
+                            (0.25f + fanBoost) to (-0.24f - fanBoost),
+                            (-0.25f - fanBoost) to (0.24f + fanBoost),
+                            (0.25f + fanBoost) to (0.24f + fanBoost)
+                        )
                     }
                     val scale = when (count) {
-                        1 -> 1.04f
-                        2 -> 0.80f
-                        else -> 0.66f
+                        1 -> 1.02f
+                        2 -> 0.78f
+                        else -> 0.64f
                     }
                     stack.forEachIndexed { idx, (seatIndex, tokenId, colorSteps) ->
                         val (baseX, baseY) = LudoBoardLayout.tokenGridPosition(
@@ -289,15 +353,17 @@ fun LudoBoardCanvas(
                         )
                         val off = offsets.getOrElse(idx) {
                             val angle = idx * (2f * PI.toFloat() / count)
-                            (cos(angle) * 0.25f) to (sin(angle) * 0.25f)
+                            (cos(angle) * (0.26f + fanBoost)) to (sin(angle) * (0.26f + fanBoost))
                         }
+                        val tokenKey = "${seatIndex}_${tokenId}"
                         renderedList += RenderedTokenPos(
                             seatIndex = seatIndex,
                             tokenId = tokenId,
                             color = colorSteps.first,
                             gridX = baseX + off.first,
                             gridY = baseY + off.second,
-                            isMovable = "${seatIndex}_${tokenId}" in legalSet,
+                            isMovable = tokenKey in legalSet,
+                            isCoachRecommended = tokenKey == coachTokenKey,
                             scaleFactor = scale,
                             isHome = false
                         )
@@ -305,10 +371,7 @@ fun LudoBoardCanvas(
                 }
 
                 // Draw destination move hint target tiles when enabled
-                if ((showMoveHints || pendingConfirmTokenKey != null) &&
-                    gameState.phase == TurnPhase.WAIT_MOVE &&
-                    gameState.activePlayer?.isAi == false
-                ) {
+                if ((showMoveHints || pendingConfirmTokenKey != null) && isHumanMovePhase) {
                     val hintMoves = if (pendingConfirmTokenKey != null) {
                         gameState.legalMoves.filter { "${it.seatIndex}_${it.tokenId}" == pendingConfirmTokenKey }
                     } else {
@@ -319,26 +382,39 @@ fun LudoBoardCanvas(
                         val (destX, destY) = LudoBoardLayout.tokenGridPosition(pColor, move.tokenId, move.toSteps)
                         val destCenter = Offset(destX * cell, destY * cell)
                         val isFocused = pendingConfirmTokenKey == "${move.seatIndex}_${move.tokenId}"
+                        val isCombo = move.consumedDice.size >= 2
+                        val targetColor = when {
+                            move.isCapture -> Color(0xFFDC2626)
+                            isFocused -> Color(0xFFF59E0B)
+                            isCombo -> Color(0xFF0284C7) // Sky-cyan glow for combined Double Dice jump
+                            else -> Color(0xFF059669)
+                        }
                         drawCircle(
-                            color = if (move.isCapture) Color(0xFFEF4444).copy(alpha = 0.28f + pulse * 0.2f)
-                            else if (isFocused) Color(0xFFF59E0B).copy(alpha = 0.36f)
-                            else Color(0xFF10B981).copy(alpha = 0.22f + pulse * 0.14f),
-                            radius = cell * (if (isFocused) 0.56f else 0.44f),
+                            color = targetColor.copy(alpha = if (isFocused) 0.36f else 0.20f + pulse * 0.14f),
+                            radius = cell * (if (isFocused) 0.56f else if (isCombo) 0.48f else 0.44f),
                             center = destCenter
                         )
                         drawCircle(
-                            color = if (move.isCapture) Color(0xFFDC2626) else if (isFocused) Color(0xFFF59E0B) else Color(0xFF059669),
+                            color = targetColor,
                             radius = cell * (0.34f + pulse * 0.14f),
                             center = destCenter,
-                            style = Stroke(width = if (isFocused) 4.5f else 3f)
+                            style = Stroke(width = if (isFocused || isCombo) 4.5f else 3f)
                         )
+                        if (gameState.doubleDiceEnabled && isCombo) {
+                            drawCircle(
+                                color = Color(0xFF38BDF8),
+                                radius = cell * 0.11f,
+                                center = destCenter
+                            )
+                        }
                     }
                 }
 
-                // Draw non-movable tokens first, then movable tokens on top for clarity & easy clicking
+                // Draw non-movable tokens first, then movable, then coach-recommended/selected on top
                 val sortedForDraw = renderedList.sortedBy {
                     when {
-                        pendingConfirmTokenKey == "${it.seatIndex}_${it.tokenId}" -> 2
+                        pendingConfirmTokenKey == "${it.seatIndex}_${it.tokenId}" -> 3
+                        it.isCoachRecommended -> 2
                         it.isMovable -> 1
                         else -> 0
                     }
@@ -347,12 +423,14 @@ fun LudoBoardCanvas(
 
                 sortedForDraw.forEach { tok ->
                     val center = Offset(tok.gridX * cell, tok.gridY * cell)
-                    val baseRadius = cell * 0.44f * tok.scaleFactor
+                    val baseRadius = (cell * 0.40f * tok.scaleFactor * clampedTokenScale)
+                        .coerceAtMost(cell * 0.52f)
                     drawOversizedToken(
                         center = center,
                         radius = baseRadius,
                         color = tok.color,
                         isMovable = tok.isMovable,
+                        isCoachRecommended = tok.isCoachRecommended,
                         pulse = pulse,
                         isHome = tok.isHome,
                         isLastMoved = gameState.lastMoveTokenKey == "${tok.seatIndex}_${tok.tokenId}",
@@ -481,11 +559,27 @@ private fun DrawScope.drawOversizedToken(
     radius: Float,
     color: PlayerColor,
     isMovable: Boolean,
+    isCoachRecommended: Boolean = false,
     pulse: Float,
     isHome: Boolean,
     isLastMoved: Boolean,
     isSelectedForConfirm: Boolean = false
 ) {
+    // AI Move Coach double pulsing emerald/cyan halo behind the recommended pawn
+    if (isCoachRecommended && !isSelectedForConfirm) {
+        drawCircle(
+            color = Color(0xFF10B981).copy(alpha = 0.28f + pulse * 0.18f),
+            radius = radius * (1.42f + pulse * 0.22f),
+            center = center
+        )
+        drawCircle(
+            color = Color(0xFF06B6D4),
+            radius = radius * (1.28f + pulse * 0.34f),
+            center = center,
+            style = Stroke(width = 4.6f)
+        )
+    }
+
     // Animated pulse ring for clickable movable tokens or selected confirm halo
     if (isSelectedForConfirm) {
         drawCircle(

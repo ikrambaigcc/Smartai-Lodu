@@ -66,6 +66,7 @@ import com.example.ui.components.PrimaryEmeraldButton
 fun SetupScreen(
     seats: List<SeatConfig>,
     rulesPreset: RulesPreset,
+    doubleDiceEnabled: Boolean = false,
     defaultRotationDeg: Float,
     onBack: () -> Unit,
     onUpdateSeatName: (Int, String) -> Unit,
@@ -75,6 +76,7 @@ fun SetupScreen(
     onPickSeatAvatar: (Int, Uri) -> Unit,
     onRemoveSeatAvatar: (Int) -> Unit,
     onSelectRulesPreset: (RulesPreset) -> Unit,
+    onToggleDoubleDice: () -> Unit = {},
     onSelectDefaultRotation: (Float) -> Unit,
     onStartMatch: () -> Unit
 ) {
@@ -175,6 +177,45 @@ fun SetupScreen(
                             rulesPreset.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Double Dice Mode ON/OFF card
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        if (doubleDiceEnabled) 1.5.dp else 1.dp,
+                        if (doubleDiceEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                "Double Dice Mode (2× 1–6)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (doubleDiceEnabled) {
+                                    "Rolls two 1–6 dice together! Play each die individually or use the combined sum on one token."
+                                } else {
+                                    "Classic single 1–6 die mode. Toggle ON for faster dual-dice combos and double-six bonuses."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = doubleDiceEnabled,
+                            onCheckedChange = { onToggleDoubleDice() },
+                            modifier = Modifier.testTag("setup_double_dice_toggle")
                         )
                     }
                 }

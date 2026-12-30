@@ -8,14 +8,21 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundEngine
 import com.example.data.LudoRepository
 import com.example.data.SerializableGameSnapshot
+import com.example.engine.AiConnectorAdapter
+import com.example.engine.AiDrillEngine
 import com.example.engine.LudoAiEngine
 import com.example.engine.LudoRulesEngine
+import com.example.model.AiArenaSummary
+import com.example.model.AiCoachAdvice
+import com.example.model.AiPersonality
 import com.example.model.AiSpeed
 import com.example.model.AppSettings
 import com.example.model.AvatarImportResult
 import com.example.model.BannerMessage
+import com.example.model.BoardSizePreset
 import com.example.model.DailyStreakInfo
 import com.example.model.Difficulty
+import com.example.model.DrillProgress
 import com.example.model.GameSnapshot
 import com.example.model.GameState
 import com.example.model.GreetingLanguage
@@ -26,14 +33,17 @@ import com.example.model.MoveOption
 import com.example.model.PlayerColor
 import com.example.model.PlayerProfileUi
 import com.example.model.PlayerState
+import com.example.model.PostMatchRecap
 import com.example.model.ReleaseManifestInfo
 import com.example.model.RulesPreset
 import com.example.model.SavedMatchSummary
 import com.example.model.ScoreSnapshot
 import com.example.model.SeatConfig
 import com.example.model.ThemeMode
+import com.example.model.TokenSizePreset
 import com.example.model.TokenState
 import com.example.model.TurnPhase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +53,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +73,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
     val releaseManifest: StateFlow<ReleaseManifestInfo> = repository.releaseManifest
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReleaseManifestInfo())
+
+    val drillProgress: StateFlow<DrillProgress> = repository.drillProgress
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DrillProgress())
+
+    private val _arenaSummary = MutableStateFlow<AiArenaSummary?>(null)
+    val arenaSummary: StateFlow<AiArenaSummary?> = _arenaSummary.asStateFlow()
+
+    private val _arenaBusy = MutableStateFlow(false)
+    val arenaBusy: StateFlow<Boolean> = _arenaBusy.asStateFlow()
 
     val profiles: StateFlow<List<PlayerProfileUi>> = repository.profiles
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -100,11 +120,23 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     private val _diceDisplayFace = MutableStateFlow(6)
     val diceDisplayFace: StateFlow<Int> = _diceDisplayFace.asStateFlow()
 
+    private val _diceDisplayFace2 = MutableStateFlow(6)
+    val diceDisplayFace2: StateFlow<Int> = _diceDisplayFace2.asStateFlow()
+
     private val _bannerMessage = MutableStateFlow<BannerMessage?>(null)
     val bannerMessage: StateFlow<BannerMessage?> = _bannerMessage.asStateFlow()
 
     private val _pendingConfirmMove = MutableStateFlow<MoveOption?>(null)
     val pendingConfirmMove: StateFlow<MoveOption?> = _pendingConfirmMove.asStateFlow()
+
+    private val _pendingDiceChoices = MutableStateFlow<List<MoveOption>>(emptyList())
+    val pendingDiceChoices: StateFlow<List<MoveOption>> = _pendingDiceChoices.asStateFlow()
+
+    private val _aiCoachAdvice = MutableStateFlow<AiCoachAdvice?>(null)
+    val aiCoachAdvice: StateFlow<AiCoachAdvice?> = _aiCoachAdvice.asStateFlow()
+
+    private val _postMatchRecap = MutableStateFlow<PostMatchRecap?>(null)
+    val postMatchRecap: StateFlow<PostMatchRecap?> = _postMatchRecap.asStateFlow()
 
     private val _savedMatchSummary = MutableStateFlow<SavedMatchSummary?>(null)
     val savedMatchSummary: StateFlow<SavedMatchSummary?> = _savedMatchSummary.asStateFlow()
@@ -129,6 +161,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             settings.collect { s ->
                 soundEngine.soundEnabled = s.soundEnabled
                 soundEngine.hapticsEnabled = s.hapticsEnabled
+                soundEngine.voiceCalloutEnabled = s.voiceCalloutEnabled
+                soundEngine.volume = s.audioVolume
+                refreshCoachAdvice(_gameState.value, s)
             }
         }
         viewModelScope.launch {
@@ -232,12 +267,26 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         val rules = RulesPreset.entries.firstOrNull { it.name == snap.rulesPresetName } ?: RulesPreset.INTERNATIONAL
         val mode = MatchMode.entries.firstOrNull { it.name == snap.matchModeName } ?: MatchMode.OFFLINE
 
+        val restoredDiceValues = when {
+            snap.diceValues.isNotEmpty() -> snap.diceValues
+            snap.diceValue != null -> listOf(snap.diceValue)
+            else -> emptyList()
+        }
+        val restoredRemaining = when {
+            snap.remainingDice.isNotEmpty() -> snap.remainingDice
+            restoredPhase == TurnPhase.WAIT_MOVE && snap.diceValue != null -> listOf(snap.diceValue)
+            else -> emptyList()
+        }
+
         val baseState = GameState(
             players = players,
             currentTurnIndex = snap.currentTurnIndex.coerceIn(0, (players.size - 1).coerceAtLeast(0)),
             diceValue = snap.diceValue,
+            diceValues = restoredDiceValues,
+            remainingDice = restoredRemaining,
             lastDiceRoll = snap.lastDiceRoll,
             consecutiveSixes = snap.consecutiveSixes,
+            doubleDiceEnabled = snap.doubleDiceEnabled,
             phase = restoredPhase,
             turnNumber = snap.turnNumber,
             elapsedSeconds = snap.elapsedSeconds,
@@ -253,13 +302,19 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             winnerSeatIndex = snap.winnerSeatIndex,
             lastMoveTokenKey = snap.lastMoveTokenKey
         )
-        val finalState = if (restoredPhase == TurnPhase.WAIT_MOVE && snap.diceValue != null) {
-            baseState.copy(legalMoves = LudoRulesEngine.computeLegalMoves(baseState, baseState.currentTurnIndex, snap.diceValue))
-        } else baseState
+        val legal = if (restoredPhase == TurnPhase.WAIT_MOVE && restoredRemaining.isNotEmpty()) {
+            LudoRulesEngine.computeLegalMovesForDice(baseState, baseState.currentTurnIndex, restoredRemaining)
+        } else emptyList()
+        val threats = LudoRulesEngine.computeDangerThreats(baseState, baseState.currentTurnIndex)
+        val finalState = baseState.copy(legalMoves = legal, dangerThreats = threats)
 
         _gameState.value = finalState
         _boardRotationDeg.value = snap.rotationDeg
-        _diceDisplayFace.value = snap.diceDisplayFace
+        _diceDisplayFace.value = restoredDiceValues.getOrNull(0) ?: snap.diceDisplayFace
+        _diceDisplayFace2.value = restoredDiceValues.getOrNull(1) ?: 6
+        _pendingDiceChoices.value = emptyList()
+        _postMatchRecap.value = null
+        refreshCoachAdvice(finalState, settings.value)
         _onMatchFinishedNavigate.value = false
         showBanner("Match Restored!", "Turn ${finalState.turnNumber} resumed seamlessly")
         startElapsedTimer()
@@ -465,6 +520,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         timerJob?.cancel()
         undoStack.clear()
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
+        _aiCoachAdvice.value = null
+        _postMatchRecap.value = null
         matchSavedForCurrentGame = false
         _onMatchFinishedNavigate.value = false
 
@@ -472,25 +530,32 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             defaultSeats(4, Difficulty.MEDIUM, profiles.value, settings.value.aiAutoFillEnabled)
         } else seats
         val guestRoom = _guestRoomInfo.value
+        val currentSettings = settings.value
         val newState = LudoRulesEngine.createInitialGame(
             seats = normalizedSeats,
             rulesPreset = _selectedRulesPreset.value,
             matchMode = _selectedMatchMode.value,
+            doubleDiceEnabled = currentSettings.doubleDiceEnabled,
             roomCode = if (_selectedMatchMode.value == MatchMode.ONLINE_GUEST) guestRoom?.roomCode else null,
             isOnlineFallback = _selectedMatchMode.value == MatchMode.ONLINE_GUEST
         )
         _gameState.value = newState
         _diceDisplayFace.value = 6
+        _diceDisplayFace2.value = 6
 
-        val currentSettings = settings.value
-        _boardRotationDeg.value = if (currentSettings.autoRotateToCurrent) {
+        _boardRotationDeg.value = if (currentSettings.autoRotateToCurrent &&
+            !(currentSettings.keepAiFixedRotation && newState.activePlayer?.isAi == true)
+        ) {
             newState.activePlayer?.color?.seatRotationDeg ?: currentSettings.defaultBoardRotationDeg
         } else {
             currentSettings.defaultBoardRotationDeg
         }
 
         soundEngine.playSafeChime()
-        showBanner("Match Started!", "${newState.activePlayer?.name} rolls first")
+        showBanner(
+            "Match Started!",
+            "${newState.activePlayer?.name} rolls first" + if (currentSettings.doubleDiceEnabled) " • Double Dice" else ""
+        )
         persistActiveMatchNow()
         startElapsedTimer()
         maybeScheduleAiTurn()
@@ -534,34 +599,51 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         if (initialState.phase != TurnPhase.WAIT_ROLL) return
 
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
+        _aiCoachAdvice.value = null
         if (isHumanInitiated) {
             undoStack.addLast(LudoRulesEngine.snapshot(initialState))
             if (undoStack.size > 12) undoStack.removeFirst()
         }
 
-        _gameState.update { it.copy(phase = TurnPhase.ROLLING, canUndo = undoStack.isNotEmpty()) }
+        _gameState.update { it.copy(phase = TurnPhase.ROLLING, canUndo = undoStack.isNotEmpty(), aiCoachAdvice = null) }
         soundEngine.playDiceRoll()
 
+        val useDouble = initialState.doubleDiceEnabled
         aiJob?.cancel()
         aiJob = viewModelScope.launch {
             val frames = if (settings.value.aiSpeed == AiSpeed.FAST && !isHumanInitiated) 4 else 8
             val frameDelay = if (settings.value.aiSpeed == AiSpeed.FAST && !isHumanInitiated) 36L else 48L
             repeat(frames) {
                 _diceDisplayFace.value = Random.nextInt(1, 7)
+                if (useDouble) {
+                    _diceDisplayFace2.value = Random.nextInt(1, 7)
+                }
                 delay(frameDelay)
             }
-            val finalRoll = Random.nextInt(1, 7)
-            _diceDisplayFace.value = finalRoll
+            val finalRoll1 = Random.nextInt(1, 7)
+            val finalRoll2 = if (useDouble) Random.nextInt(1, 7) else null
+            _diceDisplayFace.value = finalRoll1
+            if (finalRoll2 != null) _diceDisplayFace2.value = finalRoll2
 
-            val outcome = LudoRulesEngine.applyDiceRoll(_gameState.value, finalRoll)
-            _gameState.value = outcome.state.copy(canUndo = undoStack.isNotEmpty())
+            val rolledDice = if (finalRoll2 != null) listOf(finalRoll1, finalRoll2) else listOf(finalRoll1)
+            soundEngine.playDiceLandPop()
+            soundEngine.speakDiceRoll(
+                diceValues = rolledDice,
+                isUrdu = settings.value.greetingLanguage == GreetingLanguage.URDU
+            )
+
+            val outcome = LudoRulesEngine.applyMultipleDiceRoll(_gameState.value, rolledDice)
+            val nextState = outcome.state.copy(canUndo = undoStack.isNotEmpty())
+            _gameState.value = nextState
+            refreshCoachAdvice(nextState, settings.value)
             persistActiveMatchNow()
 
             when {
                 outcome.cancelledByThreeSixes -> {
                     soundEngine.playPenaltyBuzz()
                     showBanner(
-                        "3 Consecutive 6s!",
+                        if (useDouble) "3 Double-6s!" else "3 Consecutive 6s!",
                         "Third roll cancelled — turn passed",
                         isWarning = true
                     )
@@ -571,7 +653,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 outcome.autoSkipped -> {
                     showBanner(
-                        if (outcome.bonusSix) "No Move on 6" else "Auto-Skipped",
+                        if (outcome.bonusSix) "No Move — Bonus Roll!" else "Auto-Skipped",
                         outcome.message,
                         accent = _gameState.value.activePlayer?.color?.primaryColor
                     )
@@ -582,7 +664,11 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                 outcome.state.activePlayer?.isAi == true -> {
                     val aiPlayer = outcome.state.activePlayer!!
                     delay(settings.value.aiSpeed.delayMs)
-                    val choice = LudoAiEngine.chooseMove(outcome.state, aiPlayer.difficulty)
+                    val choice = LudoAiEngine.chooseMove(
+                        state = outcome.state,
+                        difficulty = aiPlayer.difficulty,
+                        personality = settings.value.aiPersonality
+                    )
                     if (choice != null) {
                         executeMove(choice)
                     }
@@ -598,8 +684,24 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         val active = state.activePlayer ?: return
         if (active.isAi || active.seatIndex != seatIndex) return
 
-        val move = state.legalMoves.firstOrNull { it.seatIndex == seatIndex && it.tokenId == tokenId }
-            ?: return
+        val matchingMoves = state.legalMoves.filter { it.seatIndex == seatIndex && it.tokenId == tokenId }
+        if (matchingMoves.isEmpty()) return
+
+        // In Double Dice mode, if one token has multiple legal die options (e.g., 2, 4, or 2+4=6),
+        // show the crisp choice chips inside ConfirmMoveBar so players never get confused.
+        if (matchingMoves.size > 1) {
+            val coach = _aiCoachAdvice.value
+            val preferred = matchingMoves.firstOrNull {
+                coach != null && it.seatIndex == coach.seatIndex && it.tokenId == coach.tokenId && it.diceLabel == coach.diceLabel
+            } ?: matchingMoves.maxByOrNull { it.scoreGain } ?: matchingMoves.first()
+            _pendingDiceChoices.value = matchingMoves
+            _pendingConfirmMove.value = preferred
+            soundEngine.playClick()
+            return
+        }
+
+        val move = matchingMoves.first()
+        _pendingDiceChoices.value = emptyList()
 
         // Two-step Confirm Before Move flow when enabled
         if (settings.value.confirmBeforeMove) {
@@ -618,9 +720,21 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         executeMove(move)
     }
 
+    fun selectMoveOption(move: MoveOption) {
+        if (!passesDebounce(120L)) return
+        val state = _gameState.value
+        if (state.phase != TurnPhase.WAIT_MOVE) return
+        _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
+        undoStack.addLast(LudoRulesEngine.snapshot(state))
+        if (undoStack.size > 12) undoStack.removeFirst()
+        executeMove(move)
+    }
+
     fun confirmPendingMove() {
         val pending = _pendingConfirmMove.value ?: return
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
         val state = _gameState.value
         undoStack.addLast(LudoRulesEngine.snapshot(state))
         if (undoStack.size > 12) undoStack.removeFirst()
@@ -629,6 +743,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelPendingMove() {
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
         soundEngine.playClick()
     }
 
@@ -636,11 +751,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         val current = _gameState.value
         if (current.phase == TurnPhase.MATCH_FINISHED) return
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
         val outcome = LudoRulesEngine.applyMove(current, move)
-        _gameState.value = outcome.state.copy(canUndo = undoStack.isNotEmpty())
+        val nextState = outcome.state.copy(canUndo = undoStack.isNotEmpty())
+        _gameState.value = nextState
 
         when {
             outcome.matchFinished -> {
+                _aiCoachAdvice.value = null
+                _postMatchRecap.value = LudoAiEngine.generatePostMatchRecap(outcome.state)
                 soundEngine.playWinFanfare()
                 timerJob?.cancel()
                 loadedSnapshot = null
@@ -662,13 +781,18 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                 soundEngine.playCapture()
                 showBanner(
                     "CAPTURED! +${LudoRulesEngine.POINTS_CAPTURE * outcome.move.capturedCount}",
-                    "Sent ${outcome.capturedNames.joinToString()} back to yard • Bonus roll!",
+                    "Sent ${outcome.capturedNames.joinToString()} back to yard" +
+                        if (outcome.remainingDiceFollowUp) " • Play remaining die!" else " • Bonus roll!",
                     accent = outcome.state.players[move.seatIndex].color.primaryColor
                 )
             }
             outcome.move.isHomeEntry -> {
                 soundEngine.playHomeEntry()
-                val bonusNote = if (outcome.bonusRollGranted) " • Bonus roll!" else ""
+                val bonusNote = when {
+                    outcome.remainingDiceFollowUp -> " • Play remaining die!"
+                    outcome.bonusRollGranted -> " • Bonus roll!"
+                    else -> ""
+                }
                 showBanner(
                     "HOME! +${LudoRulesEngine.POINTS_HOME_ENTRY}",
                     "${outcome.state.players[move.seatIndex].name} scored a token$bonusNote",
@@ -677,22 +801,45 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             }
             outcome.move.isSafeLanding && !outcome.move.isExit -> {
                 soundEngine.playSafeChime()
-                if (outcome.bonusRollGranted) {
+                if (outcome.remainingDiceFollowUp) {
+                    showBanner("Safe Star!", "Play your remaining die (${nextState.remainingDice.joinToString()})")
+                } else if (outcome.bonusRollGranted) {
                     showBanner("Safe Star & Bonus!", "Roll again")
                 }
             }
             else -> {
                 soundEngine.playTokenMove()
-                if (outcome.bonusRollGranted && current.diceValue == 6) {
-                    showBanner("Bonus Roll!", "You rolled a 6 — roll again")
+                if (outcome.remainingDiceFollowUp) {
+                    showBanner("Next Die Ready", "Use remaining ${nextState.remainingDice.joinToString()}")
+                } else if (outcome.bonusRollGranted) {
+                    showBanner("Bonus Roll!", "Extra roll earned — roll again")
                 }
             }
         }
 
         if (!outcome.matchFinished) {
+            refreshCoachAdvice(nextState, settings.value)
             persistActiveMatchNow()
             applyAutoRotateIfEnabled()
-            maybeScheduleAiTurn()
+
+            if (outcome.remainingDiceFollowUp && nextState.activePlayer?.isAi == true) {
+                val aiPlayer = nextState.activePlayer!!
+                aiJob?.cancel()
+                aiJob = viewModelScope.launch {
+                    delay(settings.value.aiSpeed.delayMs)
+                    val latest = _gameState.value
+                    if (latest.phase == TurnPhase.WAIT_MOVE && latest.activePlayer?.seatIndex == aiPlayer.seatIndex) {
+                        val choice = LudoAiEngine.chooseMove(
+                            state = latest,
+                            difficulty = aiPlayer.difficulty,
+                            personality = settings.value.aiPersonality
+                        )
+                        if (choice != null) executeMove(choice)
+                    }
+                }
+            } else {
+                maybeScheduleAiTurn()
+            }
         }
     }
 
@@ -700,9 +847,16 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         val snap = undoStack.removeLastOrNull() ?: return
         aiJob?.cancel()
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
         val restored = LudoRulesEngine.restoreSnapshot(_gameState.value, snap)
         _gameState.value = restored.copy(canUndo = undoStack.isNotEmpty())
-        restored.diceValue?.let { _diceDisplayFace.value = it }
+        if (restored.diceValues.isNotEmpty()) {
+            _diceDisplayFace.value = restored.diceValues[0]
+            restored.diceValues.getOrNull(1)?.let { _diceDisplayFace2.value = it }
+        } else {
+            restored.diceValue?.let { _diceDisplayFace.value = it }
+        }
+        refreshCoachAdvice(restored, settings.value)
         persistActiveMatchNow()
         showBanner("Move Undone", "Reverted to previous state")
         soundEngine.playClick()
@@ -713,18 +867,39 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         timerJob?.cancel()
         undoStack.clear()
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
+        _aiCoachAdvice.value = null
         loadedSnapshot = null
         _savedMatchSummary.value = null
         viewModelScope.launch { repository.clearActiveGame() }
         soundEngine.playClick()
     }
 
-    private fun applyAutoRotateIfEnabled() {
-        if (settings.value.autoRotateToCurrent) {
-            _gameState.value.activePlayer?.color?.seatRotationDeg?.let { target ->
-                _boardRotationDeg.value = target
-            }
+    private fun refreshCoachAdvice(state: GameState, currentSettings: AppSettings) {
+        val active = state.activePlayer
+        if (!currentSettings.aiMoveCoachEnabled ||
+            state.phase != TurnPhase.WAIT_MOVE ||
+            active == null ||
+            active.isAi ||
+            state.legalMoves.isEmpty()
+        ) {
+            _aiCoachAdvice.value = null
+            return
         }
+        val advice = AiConnectorAdapter.getCoachRecommendation(
+            state = state,
+            externalAdapterEnabled = currentSettings.externalAiAdapterEnabled,
+            personality = currentSettings.aiPersonality
+        )
+        _aiCoachAdvice.value = advice
+    }
+
+    private fun applyAutoRotateIfEnabled() {
+        val currentSettings = settings.value
+        if (!currentSettings.autoRotateToCurrent) return
+        val active = _gameState.value.activePlayer ?: return
+        if (currentSettings.keepAiFixedRotation && active.isAi) return
+        _boardRotationDeg.value = active.color.seatRotationDeg
     }
 
     private fun maybeScheduleAiTurn() {
@@ -875,20 +1050,70 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // All 11 ON/OFF Settings toggles + preference setters
+    // All ON/OFF Settings toggles + scale/preference setters
     fun toggleSound() = updateSettings { it.copy(soundEnabled = !it.soundEnabled) }
     fun toggleHaptics() = updateSettings { it.copy(hapticsEnabled = !it.hapticsEnabled) }
+    fun toggleVoiceCallout() = updateSettings { it.copy(voiceCalloutEnabled = !it.voiceCalloutEnabled) }
+    fun setAudioVolume(volume: Float) = updateSettingsSilent { it.copy(audioVolume = volume.coerceIn(0f, 1f)) }
+    fun toggleDoubleDice() = updateSettings { it.copy(doubleDiceEnabled = !it.doubleDiceEnabled) }
+    fun toggleAiMoveCoach() = updateSettings { it.copy(aiMoveCoachEnabled = !it.aiMoveCoachEnabled) }
+    fun toggleRiskRadar() = updateSettings { it.copy(riskRadarEnabled = !it.riskRadarEnabled) }
+    fun toggleExternalAiAdapter() = updateSettings { it.copy(externalAiAdapterEnabled = !it.externalAiAdapterEnabled) }
+    fun setAiPersonality(personality: AiPersonality) = updateSettings { it.copy(aiPersonality = personality) }
+
+    fun recordDrillAttempt(drillId: String, correct: Boolean) {
+        viewModelScope.launch {
+            repository.recordDrillAttempt(drillId, correct)
+            if (correct) soundEngine.playSafeChime() else soundEngine.playPenaltyBuzz()
+        }
+    }
+
+    fun runArenaSimulation(games: Int, doubleDice: Boolean) {
+        if (_arenaBusy.value) return
+        viewModelScope.launch {
+            _arenaBusy.value = true
+            val personality = settings.value.aiPersonality
+            val result = withContext(Dispatchers.Default) {
+                AiDrillEngine.runArenaSimulation(
+                    games = games,
+                    doubleDice = doubleDice,
+                    customHardPersonality = personality,
+                    seed = (System.currentTimeMillis() and 0x7FFF_FFFFL).toInt()
+                )
+            }
+            _arenaSummary.value = result
+            _arenaBusy.value = false
+            soundEngine.playSafeChime()
+        }
+    }
+
+    fun startAllAiExhibitionMatch() {
+        val personality = settings.value.aiPersonality
+        val seats = listOf(
+            SeatConfig(0, PlayerColor.RED, "Easy Bot", isAi = true, difficulty = Difficulty.EASY),
+            SeatConfig(1, PlayerColor.GREEN, "Medium Bot", isAi = true, difficulty = Difficulty.MEDIUM),
+            SeatConfig(2, PlayerColor.YELLOW, "Hard Bot", isAi = true, difficulty = Difficulty.HARD),
+            SeatConfig(3, PlayerColor.BLUE, "${personality.label} AI", isAi = true, difficulty = Difficulty.HARD)
+        )
+        _setupSeats.value = seats
+        startMatchWithSeats(seats)
+    }
     fun toggleAutoRotateBoard() = updateSettings { it.copy(autoRotateBoard = !it.autoRotateBoard) }
     fun toggleAutoRotateToCurrent() = updateSettings { s ->
         val next = !s.autoRotateToCurrent
         if (next) {
-            _gameState.value.activePlayer?.color?.seatRotationDeg?.let { _boardRotationDeg.value = it }
+            val active = _gameState.value.activePlayer
+            if (active != null && !(s.keepAiFixedRotation && active.isAi)) {
+                _boardRotationDeg.value = active.color.seatRotationDeg
+            }
         }
         s.copy(autoRotateToCurrent = next)
     }
+    fun toggleKeepAiFixedRotation() = updateSettings { it.copy(keepAiFixedRotation = !it.keepAiFixedRotation) }
     fun toggleShowMoveHints() = updateSettings { it.copy(showMoveHints = !it.showMoveHints) }
     fun toggleConfirmBeforeMove() = updateSettings {
         _pendingConfirmMove.value = null
+        _pendingDiceChoices.value = emptyList()
         it.copy(confirmBeforeMove = !it.confirmBeforeMove)
     }
     fun toggleTurnTimer() = updateSettings { it.copy(turnTimerEnabled = !it.turnTimerEnabled) }
@@ -900,6 +1125,25 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleOfflineOnlineFallback() = updateSettings { it.copy(offlineOnlineFallback = !it.offlineOnlineFallback) }
     fun toggleKeepScreenAwake() = updateSettings { it.copy(keepScreenAwake = !it.keepScreenAwake) }
     fun toggleBackgroundStateSave() = updateSettings { it.copy(backgroundStateSave = !it.backgroundStateSave) }
+
+    fun setBoardSizePreset(preset: BoardSizePreset) = updateSettings {
+        it.copy(boardSizePreset = preset, boardScale = preset.scaleFactor)
+    }
+    fun setBoardScale(scale: Float) = updateSettingsSilent {
+        val clamped = scale.coerceIn(0.80f, 1.0f)
+        val matched = BoardSizePreset.entries.minByOrNull { p -> kotlin.math.abs(p.scaleFactor - clamped) }
+            ?: BoardSizePreset.AUTO_FIT
+        it.copy(boardScale = clamped, boardSizePreset = matched)
+    }
+    fun setTokenSizePreset(preset: TokenSizePreset) = updateSettings {
+        it.copy(tokenSizePreset = preset, tokenScale = preset.scaleMultiplier)
+    }
+    fun setTokenScale(scale: Float) = updateSettingsSilent {
+        val clamped = scale.coerceIn(0.95f, 1.38f)
+        val matched = TokenSizePreset.entries.minByOrNull { p -> kotlin.math.abs(p.scaleMultiplier - clamped) }
+            ?: TokenSizePreset.EXTRA_LARGE
+        it.copy(tokenScale = clamped, tokenSizePreset = matched)
+    }
 
     fun setAiSpeed(speed: AiSpeed) = updateSettings { it.copy(aiSpeed = speed) }
     fun setThemeMode(mode: ThemeMode) = updateSettings { it.copy(themeMode = mode) }
@@ -913,6 +1157,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             GreetingLanguage.URDU
         } else GreetingLanguage.ENGLISH
         it.copy(greetingLanguage = next)
+    }
+
+    private fun updateSettingsSilent(transform: (AppSettings) -> AppSettings) {
+        viewModelScope.launch {
+            repository.updateSettings(transform)
+        }
     }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -956,6 +1206,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         aiJob?.cancel()
         timerJob?.cancel()
         bannerJob?.cancel()
+        soundEngine.release()
         super.onCleared()
     }
 

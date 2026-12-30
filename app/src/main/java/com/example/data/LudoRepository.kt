@@ -7,6 +7,7 @@ import com.example.model.AppSettings
 import com.example.model.AvatarImportResult
 import com.example.model.DailyStreakInfo
 import com.example.model.Difficulty
+import com.example.model.DrillProgress
 import com.example.model.GameState
 import com.example.model.GuestRoomInfo
 import com.example.model.MatchHistoryUi
@@ -34,6 +35,7 @@ class LudoRepository(context: Context) {
     val settings: Flow<AppSettings> = settingsStore.settingsFlow
     val dailyStreak: Flow<DailyStreakInfo> = settingsStore.streakFlow
     val releaseManifest: Flow<ReleaseManifestInfo> = settingsStore.releaseManifestFlow
+    val drillProgress: Flow<DrillProgress> = settingsStore.drillProgressFlow
 
     val profiles: Flow<List<PlayerProfileUi>> = dao.observeProfiles().map { list ->
         list.map { it.toUi() }
@@ -150,6 +152,10 @@ class LudoRepository(context: Context) {
 
     suspend fun saveReleaseManifest(info: ReleaseManifestInfo) {
         settingsStore.saveReleaseManifest(info)
+    }
+
+    suspend fun recordDrillAttempt(drillId: String, correct: Boolean) {
+        settingsStore.recordDrillAttempt(drillId, correct)
     }
 
     suspend fun createGuestRoom(): GuestRoomInfo = onlineAdapter.createGuestRoom()

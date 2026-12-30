@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Translate
@@ -47,9 +48,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.engine.LudoAiEngine
 import com.example.engine.LudoRulesEngine
 import com.example.model.GameState
 import com.example.model.GreetingLanguage
+import com.example.model.PostMatchRecap
 import com.example.model.ScoreSnapshot
 import com.example.ui.components.AvatarView
 import com.example.ui.components.ConfettiOverlay
@@ -58,6 +61,7 @@ import com.example.ui.components.PrimaryEmeraldButton
 @Composable
 fun WinnerScreen(
     gameState: GameState,
+    postMatchRecap: PostMatchRecap? = null,
     greetingLanguage: GreetingLanguage,
     onToggleGreetingLanguage: () -> Unit,
     onRematch: () -> Unit,
@@ -209,6 +213,63 @@ fun WinnerScreen(
                             SummaryMetric("Total Turns", "${gameState.turnNumber}")
                             SummaryMetric("Captures", "${gameState.players.sumOf { it.captures }}")
                             SummaryMetric("Rules", gameState.rulesPreset.label)
+                        }
+                    }
+
+                    // Post-Match AI Recap Card (EN / Urdu toggleable)
+                    val recap = postMatchRecap ?: LudoAiEngine.generatePostMatchRecap(gameState)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().testTag("winner_ai_recap_card"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    if (greetingLanguage == GreetingLanguage.URDU) "میچ کا AI خلاصہ" else "Post-Match AI Recap",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                if (greetingLanguage == GreetingLanguage.URDU) recap.headlineUrdu else recap.headline,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (greetingLanguage == GreetingLanguage.URDU) recap.turningPointUrdu else recap.turningPoint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface
+                            ) {
+                                Text(
+                                    if (greetingLanguage == GreetingLanguage.URDU) {
+                                        "تجزیہ: ${recap.luckVsStrategyUrdu} • کل کٹاؤ ${recap.totalCaptures} • کل چھکے ${recap.totalSixes}"
+                                    } else {
+                                        "${recap.luckVsStrategy} • ${recap.totalCaptures} captures • ${recap.totalSixes} sixes"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
 
